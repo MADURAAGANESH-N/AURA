@@ -27,6 +27,13 @@ def validate_artifact_names(names: list[str]) -> None:
             )
         ):
             raise ValueError("Unsafe or unsupported artifact name: " + name)
+    selected = {name.casefold() for name in names}
+    if any(
+        str(parent).casefold() in selected
+        for name in names
+        for parent in PurePosixPath(name).parents
+    ):
+        raise ValueError("Artifact file/directory path conflict")
 
 
 class ArtifactStream:

@@ -153,6 +153,7 @@ class DockerFixtureBackend:
         name = run.name
         self.logs.mkdir(parents=True, exist_ok=True)
         log = self.logs / (name + ".log")
+        log.touch(exist_ok=False)
         policy = request.policy
         status, exit_code, cleaned = "backend_error", None, False
         process = None
@@ -236,12 +237,20 @@ class DockerFixtureBackend:
 
             def read_output() -> None:
                 try:
-                    while chunk := process.stdout.read1(4096):
-                        if not capture.feed(chunk):
+                    with log.open("ab") as durable_log:
+                        while chunk := process.stdout.read1(4096):
+                            previous = len(output)
+                            fits = capture.feed(chunk)
+                            durable_log.write(output[previous:])
+                            durable_log.flush()
+                            if not fits:
+                                overflow.set()
+                                return
+                        previous = len(output)
+                        if not capture.finish():
                             overflow.set()
-                            return
-                    if not capture.finish():
-                        overflow.set()
+                        durable_log.write(output[previous:])
+                        durable_log.flush()
                 except (OSError, ValueError):
                     reader_failed.set()
 
@@ -328,7 +337,8 @@ class DockerFixtureBackend:
 
     def recover(self, journal: Path) -> dict:
         """Reconcile one explicitly selected inactive run; never enumerate for deletion."""
-        data = read_journal(journal, self.prefix[2], self.image)
+        if not re.fullmatch(r"aura-fixture-[0-9a-f]{32}\.json", journal.name):
+            raise ValueError("Not a supported AURA journal filename")
         with RunLease(journal.with_suffix(".lock")):
             data = read_journal(journal, self.prefix[2], self.image)
             name = data["container"]

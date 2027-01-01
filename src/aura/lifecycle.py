@@ -5,6 +5,7 @@ import os
 import re
 import stat
 import tempfile
+import time
 import uuid
 from pathlib import Path
 
@@ -23,7 +24,15 @@ def atomic_json(path: Path, value: dict) -> None:
             temporary.unlink()
             raise
     try:
-        os.replace(temporary, path)
+        deadline = time.monotonic() + 1
+        while True:
+            try:
+                os.replace(temporary, path)
+                break
+            except PermissionError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.01)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -133,9 +142,22 @@ def read_journal(path: Path, endpoint: str, image: str) -> dict:
         raw = stream.read(65537)
     if len(raw) > 65536:
         raise ValueError("Journal exceeds byte limit")
-    data = json.loads(raw)
+
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate journal key")
+            result[key] = value
+        return result
+
+    try:
+        data = json.loads(raw, object_pairs_hook=unique_object)
+    except RecursionError as exc:
+        raise ValueError("Journal nesting exceeds supported depth") from exc
     if (
         type(data) is not dict
+        or type(data.get("journal_schema")) is not int
         or data.get("journal_schema") != 1
         or data.get("container") != path.stem
         or not isinstance(data.get("owner"), str)

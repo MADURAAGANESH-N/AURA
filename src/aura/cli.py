@@ -3,18 +3,24 @@
 import argparse
 import json
 import logging
+import sqlite3
 import subprocess
 from dataclasses import asdict
 from pathlib import Path
 
 from aura.config import ScanConfig
 from aura.docker_backend import DockerFixtureBackend
+from aura.evaluation import evaluate_fixtures
+from aura.evaluation_fixtures import FIXTURES
+from aura.evaluation_records import MAX_REPORT_BYTES
+from aura.evaluation_store import EvaluationStore
 from aura.investigation import PathMapping, investigate
 from aura.logging import configure_logging
 from aura.repository import inspect_repository
 from aura.sandbox import ExecutionPolicy, check_capabilities
 from aura.snapshot_loading import compare_snapshots, load_snapshot
 from aura.snapshots import create_snapshot
+from aura.test_results import bounded_read, ingest_test_results, read_json_bytes
 from aura.tracebacks import parse_traceback
 
 
@@ -86,10 +92,118 @@ def main(argv: list[str] | None = None) -> int:
     recover.add_argument("journal", type=Path)
     recover.add_argument("--endpoint", required=True)
     recover.add_argument("--image", required=True)
+    ingest = commands.add_parser(
+        "ingest-results", help="Validate JSON test results and execution evidence"
+    )
+    ingest.add_argument("path", type=Path)
+    ingest.add_argument("--journal", type=Path)
+    evaluate = commands.add_parser(
+        "evaluate-fixtures", help="Run built-in synthetic fixtures in Docker"
+    )
+    evaluate.add_argument("--fixture", action="append", choices=sorted(FIXTURES), dest="fixtures")
+    evaluate.add_argument("--endpoint", required=True)
+    evaluate.add_argument("--image", required=True)
+    evaluate.add_argument("--logs", type=Path, required=True)
+    evaluate.add_argument("--db", type=Path, help="Persist the completed evaluation report")
+    save = commands.add_parser(
+        "save-evaluation", help="Validate and persist an evaluation JSON report"
+    )
+    save.add_argument("report", type=Path)
+    save.add_argument("--db", type=Path, required=True)
+    listing = commands.add_parser("list-evaluations", help="List persisted run IDs")
+    listing.add_argument("--db", type=Path, required=True)
+    listing.add_argument("--limit", type=int, default=20)
+    show = commands.add_parser("show-evaluation", help="Load and verify one stored evaluation")
+    show.add_argument("run_id")
+    show.add_argument("--db", type=Path, required=True)
+    baseline = commands.add_parser(
+        "set-baseline", help="Explicitly name or replace an evaluation baseline"
+    )
+    baseline.add_argument("name")
+    baseline.add_argument("run_id")
+    baseline.add_argument("--db", type=Path, required=True)
+    baseline.add_argument("--replace", action="store_true")
+    export = commands.add_parser("export-baseline", help="Export a named baseline to a new file")
+    export.add_argument("name")
+    export.add_argument("destination", type=Path)
+    export.add_argument("--db", type=Path, required=True)
+    restore = commands.add_parser("import-baseline", help="Verify and store a pinned baseline")
+    restore.add_argument("source", type=Path)
+    restore.add_argument("--expected-run", required=True)
+    restore.add_argument("--db", type=Path, required=True)
+    comparison = commands.add_parser(
+        "compare-evaluations", help="Compare a stored candidate with a baseline"
+    )
+    comparison.add_argument("candidate")
+    comparison.add_argument(
+        "--ci",
+        action="store_true",
+        help="Emit a CI verdict and exit 3 for confirmed regression or 4 for incomplete evidence",
+    )
+    comparison.add_argument("--db", type=Path, required=True)
+    selection = comparison.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--baseline")
+    selection.add_argument("--baseline-run")
     args = parser.parse_args(argv)
     configure_logging()
     logger = logging.getLogger("aura.cli")
     try:
+        if args.command in {
+            "save-evaluation",
+            "list-evaluations",
+            "show-evaluation",
+            "set-baseline",
+            "export-baseline",
+            "import-baseline",
+            "compare-evaluations",
+        }:
+            store = EvaluationStore(args.db)
+            if args.command == "save-evaluation":
+                report = read_json_bytes(
+                    bounded_read(args.report, MAX_REPORT_BYTES), MAX_REPORT_BYTES
+                )
+                output = {"run_id": store.save(report)}
+            elif args.command == "export-baseline":
+                output = {"run_id": store.export_baseline(args.name, args.destination)}
+            elif args.command == "import-baseline":
+                output = {"run_id": store.import_baseline(args.source, args.expected_run)}
+            elif args.command == "list-evaluations":
+                output = {"runs": store.list_runs(args.limit)}
+            elif args.command == "show-evaluation":
+                output = store.load(args.run_id)
+            elif args.command == "set-baseline":
+                store.set_baseline(args.name, args.run_id, replace=args.replace)
+                output = {"baseline": args.name, "run_id": args.run_id}
+            else:
+                baseline_id = store.baseline(args.baseline) if args.baseline else args.baseline_run
+                output = store.compare(baseline_id, args.candidate)
+                if args.ci:
+                    if output["summary"]["regressed"]:
+                        verdict, code = "confirmed_regression", 3
+                    elif output["partial"]:
+                        verdict, code = "incomplete", 4
+                    else:
+                        verdict, code = "passed", 0
+                    print(json.dumps({**output, "ci_verdict": verdict}, indent=2))
+                    return code
+                print(json.dumps(output, indent=2))
+                return 2 if output["partial"] or output["summary"]["regressed"] else 0
+            print(json.dumps(output, indent=2))
+            return 0
+        if args.command == "ingest-results":
+            result = ingest_test_results(args.path, args.journal)
+            print(json.dumps(result, indent=2))
+            return 0 if result["assessment"]["assessment"] == "passed" else 2
+        if args.command == "evaluate-fixtures":
+            backend = DockerFixtureBackend(args.endpoint, args.image, args.logs)
+            report = evaluate_fixtures(backend, args.fixtures)
+            output = (
+                {"run_id": EvaluationStore(args.db).save(report), "report": report}
+                if args.db
+                else report
+            )
+            print(json.dumps(output, indent=2))
+            return 0 if all(record["matches_expected"] for record in report["records"]) else 2
         if args.command == "recover-run":
             backend = DockerFixtureBackend(args.endpoint, args.image, args.journal.parent)
             print(json.dumps(backend.recover(args.journal), indent=2))
@@ -165,6 +279,9 @@ def main(argv: list[str] | None = None) -> int:
             args.max_file_bytes, args.max_entries, max_directory_entries=args.max_directory_entries
         )
         report = inspect_repository(args.path, config)
+    except sqlite3.Error as exc:
+        logger.error("Evaluation database operation failed: %s", exc)
+        return 1
     except subprocess.SubprocessError:
         logger.error("Docker administration failed; inspect retained execution journal if created")
         return 1
