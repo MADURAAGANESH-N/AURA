@@ -1,6 +1,6 @@
 # AURA
 
-Milestones 1–8 provide deterministic Python repository analysis and isolated execution
+Milestones 1–10 provide deterministic Python repository analysis and isolated execution
 of explicitly selected Python files. Analysis uses only the standard library;
 execution requires a local Linux Docker engine and a provisioned Python image.
 
@@ -199,10 +199,149 @@ copied. Snapshot roots are metadata; the explicit local root supplies the bytes.
 
 Exit 0 means zero-exit completion and successful container cleanup; exit 1 means
 validation/administration failure; exit 2 means failed execution, a limit, or cleanup
-failure. Logs and ownership journals remain in `--logs`. Temporary stages and owned
-containers are removed on normal/error paths. Journals identify cleanup failures;
-automatic recovery after host/process crashes is not implemented.
+failure or artifact collection failure. Logs and ownership journals remain in `--logs`.
+Temporary stages and owned containers are removed on normal/error paths. Interrupted
+runs can be reconciled explicitly using `recover-run` as described below.
 
 Docker Desktop was started and a pinned official Python 3.11 slim image provisioned
 for this verification. Benign live tests verified isolation/resource controls on this
 machine; this is not a kernel-escape security audit. See docs/sandbox_design.md.
+
+## Recovering an interrupted run
+
+```powershell
+.\.venv\Scripts\aura recover-run .aura-logs/aura-fixture-RUN_ID.json `
+  --endpoint npipe:////./pipe/dockerDesktopLinuxEngine --image $image
+```
+
+Use the actual journal filename emitted under your logs directory. Recovery acquires
+the run's OS lock, validates journal schema/endpoint/image, verifies the container's
+name and ownership labels, and removes that container by its exact ID. It removes
+only the run's known `sources.zip` staging archive and empty stage directory. Unknown
+stage contents, ownership mismatch or an active run cause refusal. Missing containers
+and repeated recovery are safe. Exit 0 means cleanup succeeded; exit 1 means recovery
+was refused or failed. No global container cleanup is performed.
+
+Journals are atomically replaced with file fsync; locks release when a process dies.
+Bounded logs are flushed incrementally. `.lock` files remain as harmless lock anchors.
+Recovery is explicit cleanup, not resuming execution or retrying user code. It requires
+a reachable engine. Legacy Milestone 8 journals lack ownership tokens and cannot be
+automatically recovered. Abrupt power loss and missing/corrupt journals require manual
+review; leftover temporary journal files are not automatically deleted.
+
+## Collecting selected artifacts
+
+Add repeatable `--artifact results/report.json` options to `execute-repository`.
+Allowed suffixes are `.txt`, `.json`, `.csv`, and `.log`; paths must be exact, relative,
+non-hidden ASCII paths. No globs or recursive directory exports are supported.
+Limits: 16 files, 64 KiB per file, 256 KiB total; transport is capped at 512 KiB.
+The collector rejects missing/non-regular files, symlinks and hardlinks. Host validation
+independently checks paths, names, duplicates, structure, base64 data and byte budgets.
+
+Validated files are written only into a new `<run>.artifacts` directory under `--logs`.
+Existing files are never overwritten. Result JSON and journals include artifact paths,
+sizes, SHA-256 hashes and `artifact_error`. Artifact errors cause CLI exit 2 even if
+the script exited zero. No files are published if transport validation fails; host I/O
+failure during publication can leave an incomplete new directory for manual review.
+
+Collection runs after the script exits, including a nonzero exit. Timeout/OOM/output
+limit/interruption may prevent collection; partial envelopes are not published. Artifact
+content is untrusted and never executed or automatically opened. Hashes identify bytes,
+not truthful test results; a repository can fabricate its own output. Logs and artifact
+payloads have separate limits, and the existing execution watchdog also bounds collection.
+
+## Test results and reproducible evaluation
+
+```powershell
+.\.venv\Scripts\aura ingest-results test-results.json --journal run.json
+.\.venv\Scripts\aura evaluate-fixtures `
+  --endpoint npipe:////./pipe/dockerDesktopLinuxEngine --image $image --logs .aura-evaluation
+```
+
+`ingest-results` accepts the native JSON schema documented in docs/test_result_schema.md.
+It derives pass/fail/error/skip counts, validates durations and IDs, hashes the raw
+input, and checks consistency with explicitly supplied execution evidence. It does
+not open paths found in that evidence. Exit 0 means an evidence-consistent pass;
+exit 1 malformed input; exit 2 failure or inconclusive evidence. Empty/all-skipped
+suites and reports without matching execution evidence cannot pass.
+
+`evaluate-fixtures` runs five built-in synthetic Python fixtures sequentially in the
+existing Docker backend: correct addition, seeded addition bug, unexpected exception,
+all-skipped and empty suites. Repeat `--fixture ID` to select a subset. Sources are
+materialized in disposable directories, snapshotted, staged and executed only inside
+Docker. A standard-library runner emits `test-results.json`, which is collected and
+ingested against its execution journal. No packages are installed inside containers.
+
+Reports include expected/observed outcomes, fixture revision/content hash, source
+manifest hash, pinned image, execution policy/configuration hash, host Python version,
+elapsed time and retained log/artifact references. Expectation-match rate uses all
+requested fixtures as its denominator, including backend and ingestion failures.
+Exit 0 means every fixture matched its expected outcome; a deliberately failing bug
+fixture can correctly match expectations. Exit 2 means a mismatch/failure; exit 1
+means invalid invocation or setup. Fixture/configuration hashes are repeatable;
+durations, temporary roots and run IDs intentionally vary.
+
+This is a synthetic evaluation of the engineering tools, not autonomous repair success.
+JSON results and journal digests establish consistency, not truthful tests. JUnit/XML
+adapters, repair benchmarks and agent comparisons are not implemented. See
+docs/research_methodology.md for experimental scope and limitations.
+
+### Persist and compare evaluations
+
+Pass `--db evaluations.db` to `evaluate-fixtures` to save the report and receive its run ID. To import a previously exported evaluation report and compare two runs, use PowerShell as follows.
+
+```powershell
+$baseline = (aura save-evaluation baseline.json --db evaluations.db | ConvertFrom-Json).run_id
+$candidate = (aura save-evaluation candidate.json --db evaluations.db | ConvertFrom-Json).run_id
+aura set-baseline reference $baseline --db evaluations.db
+aura compare-evaluations $candidate --baseline reference --db evaluations.db
+```
+
+Use `list-evaluations` to find run IDs and `show-evaluation` to retrieve a verified report. Changing an existing baseline to another run requires `--replace`.
+
+### Run a CI check
+
+After saving both evaluations in the same database, run this as a PowerShell CI step.
+
+```powershell
+aura compare-evaluations $candidate --db evaluations.db --baseline reference --ci
+exit $LASTEXITCODE
+```
+
+Use `--baseline-run` with a run ID to pin the comparison. The JSON output includes both run IDs, fixture findings, the coverage flag `partial`, and a `ci_verdict`.
+
+| Exit | CI verdict | Meaning |
+| --- | --- | --- |
+| 0 | `passed` | Complete comparison with zero new expectation regressions. Existing mismatches can remain. |
+| 3 | `confirmed_regression` | At least one comparable fixture stopped matching its expectation. Inspect `partial` for additional gaps. |
+| 4 | `incomplete` | No confirmed regression and at least one added, missing, incomparable or unavailable fixture. |
+
+An operational error exits 1 and invalid CLI syntax exits 2. Both require correcting the invocation or its inputs before a verdict is available.
+
+### Transfer a pinned baseline to CI
+
+On the source machine, export a named baseline to a new file.
+
+```powershell
+aura export-baseline reference baseline.json --db evaluations.db
+```
+
+Record the returned lowercase SHA-256 run ID in trusted CI configuration as `AURA_BASELINE_RUN`. Transfer the JSON file byte-for-byte. Its digest covers the complete canonical evaluation report, including recorded paths. The runner can use the report independently of those paths, the source database and the original baseline name.
+
+On the runner, import the file and save the current candidate report before comparing the two IDs.
+
+```powershell
+aura import-baseline baseline.json --expected-run $env:AURA_BASELINE_RUN --db runner.db
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$saved = aura save-evaluation candidate.json --db runner.db
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$candidate = ($saved | ConvertFrom-Json).run_id
+aura compare-evaluations $candidate --baseline-run $env:AURA_BASELINE_RUN --ci --db runner.db
+exit $LASTEXITCODE
+```
+
+Import checks the expected digest and validates the report before writing to the database. Importing the same baseline again reuses the stored run. The existing CI check still assesses fixture comparability across environments.
+
+### Hosted portable baseline verification
+
+Dispatch **Portable baseline** on `main` in GitHub Actions. The Ubuntu job imports `ci/baseline.json` into a fresh SQLite database, evaluates all built-in fixtures and emits the comparison JSON in its log. The `aura-baseline` GitHub environment supplies the expected run ID through its `AURA_BASELINE_RUN` variable and admits deployments from the `main` branch. Pin rotation requires an environment update after reviewing the replacement export.

@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased — Milestone 10
+
+- Added bounded native JSON test-result ingestion and execution-evidence assessment.
+- Added derived case counts and strict schema, ID, duration and digest checks.
+- Added five versioned, reproducible synthetic evaluation fixtures and sequential runner.
+- Added ingest-results and evaluate-fixtures CLI commands.
+- Kept empty/skipped/missing-evidence results inconclusive and failed runs in metrics.
+- No dependencies added; see DEVELOPMENT.md for final verification results.
+
+## Unreleased — Milestone 9
+
+- Added atomic ownership journals, OS run leases and journal-scoped recover-run CLI.
+- Added safe, idempotent recovery of owned containers and known staging archives.
+- Added incremental bounded logs and deterministic recoverable staging locations.
+- Added allowlisted, bounded artifact collection with independent host validation.
+- Added artifact metadata/errors to execution results and journals.
+- Added malformed-output, ownership, active-run and actual process-crash tests.
+- 138 tests passed, including 16 live Docker tests; final Ruff/dependency checks passed.
+- Fixed transient Windows journal sharing races with bounded retry.
+- No dependencies added; no AURA-managed containers remained after verification.
+
 ## Unreleased — Milestone 8
 
 - Added experimental mount-free Docker backend for benign inline Python fixtures.
@@ -61,3 +82,19 @@
 - Added bounded static AST inspection, exclusions and per-file diagnostics.
 - Added configuration validation, regression tests and architecture/security docs.
 - No autonomous repair, LLM integration or sandbox execution yet.
+
+## Milestone 11
+
+Added validated SQLite evaluation history, explicit named baselines and fixture-level comparisons with evidence availability and coverage reporting.
+
+## Milestone 12
+
+Added an opt-in CI verdict to stored evaluation comparisons. A confirmed regression takes precedence over missing evidence elsewhere in the run.
+
+## Milestone 13
+
+Added portable named baseline export and pinned import. A fresh runner can verify the exported file against a separately configured run ID and use the imported report directly in CI comparisons.
+
+## Milestone 14
+
+Added and exercised a manually dispatched hosted baseline check using an environment-scoped run ID and a five-fixture portable baseline.

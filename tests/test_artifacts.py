@@ -78,3 +78,8 @@ def test_transport_cap() -> None:
     assert stream.feed(b"MARK")
     assert not stream.feed(b"x" * 600000)
     assert len(stream.envelope) == 524289
+
+
+def test_file_directory_conflict() -> None:
+    with pytest.raises(ValueError, match="conflict"):
+        validate_artifact_names(["a.txt", "A.txt/result.json"])

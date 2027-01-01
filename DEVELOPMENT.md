@@ -178,3 +178,116 @@ reconciliation or log retention quota. The trusted engine/image and stable host 
 assumptions still apply; benign testing is not a hostile-code escape audit.
 Recommended next milestone: recoverable execution lifecycle and controlled artifact
 collection, before autonomous repair orchestration. No later milestone started.
+
+## Milestone 9 verification
+
+**138 tests passed, zero skipped**, including all 16 live Docker integration tests.
+Final Ruff lint/format checks passed; `pip check` found no broken requirements.
+The final `docker ps -a --filter label=aura.managed=true` returned no containers.
+Test containers and known staging archives were removed; logs, journals, lock anchors
+and selected artifacts remain in pytest-managed temporary result directories.
+Host Python 3.11.9 and the existing pinned image/endpoint from Milestone 8 were used.
+No Python dependencies or additional images were installed.
+
+Commands executed:
+
+```powershell
+$env:AURA_TEST_DOCKER_ENDPOINT = 'npipe:////./pipe/dockerDesktopLinuxEngine'
+$env:AURA_TEST_DOCKER_IMAGE = 'python@sha256:460ebf263e489b10d56154d7e3f4380623a3dbbb28c1c71d49a0a9766864801d'
+.\.venv\Scripts\python -m pytest -q --tb=short
+.\.venv\Scripts\python -m ruff check src tests
+.\.venv\Scripts\python -m ruff format --check src tests
+.\.venv\Scripts\python -m pip check
+docker --host npipe:////./pipe/dockerDesktopLinuxEngine ps -a --filter label=aura.managed=true
+```
+
+Initial live execution encountered a missing Docker pipe after Docker Desktop stopped;
+relaunching the installed application restored it without configuration changes.
+A later full run exposed a Windows journal read/replace sharing race. Atomic journal
+replacement now retries transient sharing violations for at most one second; the live
+status observer tolerates the same transient read condition. Final full verification
+passed after these fixes. Docker remains running. No current environment blocker remains.
+
+Created: src/aura/artifacts.py, src/aura/lifecycle.py, tests/test_artifacts.py,
+tests/test_lifecycle.py, tests/test_recovery_integration.py.
+Modified: docker_backend.py, staging.py, sandbox.py, cli.py, README.md,
+ARCHITECTURE.md, DEVELOPMENT.md, CHANGELOG.md, docs/security.md, docs/sandbox_design.md.
+
+New verification covers artifact path/type/size rejection, no-overwrite publication,
+split export framing, independent log/transport budgets, atomic journal updates,
+active leases, unknown-stage refusal, ownership mismatch, daemon failure preservation,
+idempotent recovery, actual killed-owner recovery, artifact CLI, selected output on
+zero/nonzero exit, and rejected missing/oversized/symlinked outputs. The existing
+repository, snapshot and isolation tests remain passing.
+
+Recovery intentionally cleans a selected run rather than resuming it. Legacy tokenless
+journals, corrupt/missing journals, machine power loss and unexpected stage contents
+need manual review. Artifact publication is bounded and validated, not authenticated;
+host I/O failure can leave an incomplete newly created artifact directory. There is no
+global cleanup daemon or aggregate log/artifact retention quota. Non-Python inputs and
+dependency installation remain outside the execution interface.
+Recommended next milestone: structured execution/test-result ingestion and reproducible
+evaluation fixtures, using collected outputs as evidence rather than trusted claims.
+No later milestone has been started.
+
+## Milestone 10 verification
+
+**166 tests passed, zero skipped**, including 17 live integration test functions.
+The new evaluation integration test ran all five synthetic fixtures and repeated the
+correct-addition fixture through the CLI, confirming equal configuration/source hashes.
+Observed assessments: addition-correct=passed, addition-bug=failed,
+unexpected-error=failed, all-skipped=inconclusive, empty-suite=inconclusive.
+All five fixtures matched expectations (5/5); this is not a repair-success metric.
+
+Final Ruff lint/format checks passed; `pip check` found no broken requirements. Final
+Docker listing showed no AURA-managed containers. Docker was already reachable; the
+existing Milestone 8 digest-pinned image was reused. No dependencies/images installed.
+Host Python 3.11.9; Linux Engine 29.5.3. No current environment blocker remains.
+
+Commands executed included targeted ingestion/evaluation tests, then:
+
+```powershell
+$env:AURA_TEST_DOCKER_ENDPOINT = 'npipe:////./pipe/dockerDesktopLinuxEngine'
+$env:AURA_TEST_DOCKER_IMAGE = 'python@sha256:460ebf263e489b10d56154d7e3f4380623a3dbbb28c1c71d49a0a9766864801d'
+.\.venv\Scripts\python -m pytest -q --tb=short
+.\.venv\Scripts\python -m ruff check src tests
+.\.venv\Scripts\python -m ruff format --check src tests
+.\.venv\Scripts\python -m pip check
+docker --host npipe:////./pipe/dockerDesktopLinuxEngine ps -a --filter label=aura.managed=true
+```
+
+Created src/aura/test_results.py, src/aura/evaluation.py,
+src/aura/evaluation_fixtures.py, tests/test_test_results.py, tests/test_evaluation.py,
+and docs/test_result_schema.md. Modified cli.py, README.md, ARCHITECTURE.md,
+DEVELOPMENT.md, CHANGELOG.md, docs/research_methodology.md and docs/security.md.
+Initial lint/format findings were resolved before final checks.
+
+New tests cover pass/fail/error/skip interpretation, empty suites, duplicate IDs/keys,
+unknown schemas/outcomes, duration/message/input limits, booleans and oversized numeric
+values, inconsistent execution evidence, tampered result bytes, CLI behavior, fixture
+definition isolation, retained backend failures and live reproducibility. Existing
+recovery/artifact/sandbox tests remain passing. Disposable fixtures/containers/stages
+were cleaned; logs/journals/artifacts remain in pytest-managed result directories.
+
+Limitations: native JSON only; no JUnit/pytest adapter, trusted-test-quality guarantee,
+autonomous repair benchmark, agent comparison or persisted evaluation database.
+Results distinguish internally consistent evidence from semantic truth. Synthetic
+expectation matching must not be reported as patch success or root-cause accuracy.
+Recommended next milestone: persisted evaluation runs and baseline comparisons before
+introducing autonomous repair decisions. No later milestone has been started.
+
+## Milestone 11 verification
+
+The full pytest suite passed with the pinned local Docker image and Linux engine enabled (183 passed). The live evaluation test persisted and reloaded a repeated fixture run and compared it against the five-fixture baseline. Ruff lint, Ruff format verification and Python bytecode compilation passed. The first test run encountered an offline engine. Starting Docker Desktop restored the configured endpoint.
+
+## Milestone 12 verification
+
+The full suite passed with live Docker fixtures enabled (187 tests). Four CLI cases verified complete agreement, confirmed regression, incomplete coverage and mixed regression with incomplete coverage. Each also checked the default comparison output and exit code. Ruff lint, format verification and Python compilation passed.
+
+## Milestone 13 verification
+
+The full pytest suite passed with live Docker fixtures enabled (192 tests). The transfer test removed the source database, rejected an incorrect pin before creating the destination database, imported the baseline twice and detected a candidate regression. Additional cases rejected malformed or invalid input even when its digest matched. Ruff lint, formatting verification and Python compilation passed.
+
+## Milestone 14 verification
+
+GitHub Actions run 53124225598, job 164506168656, completed successfully on ubuntu-22.04 at dad4658384b1a05f5f8e8f063145218e69861f9d. The comparison recorded five unchanged matches, complete coverage and zero regressions. The same PowerShell driver passed locally and rejected an incorrect pin. The live Docker pytest suite passed all 192 tests. Ruff lint, Ruff formatting, compileall and actionlint passed.

@@ -6,7 +6,7 @@ from unittest.mock import patch
 import pytest
 
 from aura.docker_backend import DockerFixtureBackend
-from aura.lifecycle import RunLease, RunRecord, read_journal, remove_stage
+from aura.lifecycle import RunLease, RunRecord, atomic_json, read_journal, remove_stage
 
 IMAGE = "python@sha256:" + "a" * 64
 ENDPOINT = "unix:///socket"
@@ -87,3 +87,39 @@ def test_recovery_idempotent_missing_container(tmp_path: Path) -> None:
         assert backend.recover(run.path)["status"] == "recovered"
         assert backend.recover(run.path)["status"] == "recovered"
     assert not run.stage.exists()
+
+
+def test_daemon_failure_keeps_recovery_evidence(tmp_path: Path) -> None:
+    with RunRecord(tmp_path, ENDPOINT, IMAGE, "fixture") as run:
+        pass
+    run.stage.mkdir()
+    (run.stage / "sources.zip").write_bytes(b"pending")
+    original = run.path.read_bytes()
+    with patch("aura.docker_backend.shutil.which", return_value="docker"):
+        backend = DockerFixtureBackend(ENDPOINT, IMAGE, tmp_path)
+    with patch.object(backend, "_admin", side_effect=subprocess.CalledProcessError(1, "ps")):
+        with pytest.raises(subprocess.CalledProcessError):
+            backend.recover(run.path)
+    assert run.path.read_bytes() == original
+    assert (run.stage / "sources.zip").read_bytes() == b"pending"
+
+
+def test_atomic_replace_retries_transient_sharing_violation(tmp_path: Path) -> None:
+    import os
+
+    original = os.replace
+    calls = 0
+
+    def replace(source, destination):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise PermissionError("sharing violation")
+        original(source, destination)
+
+    target = tmp_path / "record.json"
+    with patch("aura.lifecycle.os.replace", side_effect=replace):
+        atomic_json(target, {"status": "running"})
+    assert calls == 2
+    assert json.loads(target.read_text()) == {"status": "running"}
+    assert not list(tmp_path.glob("*.tmp"))

@@ -1,5 +1,14 @@
 # Security boundary
 
+Milestone 10 ingests bounded native JSON test results and optional explicitly named
+execution journals. It rejects duplicate keys, malformed schemas and non-finite or
+out-of-range numeric values. It never executes result content or follows artifact
+paths stored in a supplied journal. Exact digest/size binding and runtime-status
+consistency are not authentication: fabricated tests or fabricated journals can lie.
+Empty/skipped-only tests and missing/inconsistent execution evidence remain inconclusive.
+Built-in evaluation source is executed only through Docker; parsing it for a snapshot
+does not import it on the host. No JUnit/XML or generic serialization loader is used.
+
 Milestone 8 supports explicitly selected snapshot-validated Python repository files
 inside a local Linux Docker container. Benign integration tests verify non-root UID,
 network isolation, read-only root, no-new-privileges, dropped capabilities, seccomp,
@@ -10,8 +19,25 @@ Selected source can contain secrets; filename filtering is not secret detection.
 Staging assumes a stable host repository: hashes bind the transferred bytes, but
 concurrent hostile filesystem mutation is not a supported threat model.
 Containers share the engine kernel. Testing is not a proof against kernel escapes.
-Abrupt host crashes can leave owned containers or staging files; journals aid manual
-recovery, but automated reconciliation and log retention quotas are not implemented.
+Abrupt host crashes can leave owned containers or staging files. Milestone 9 provides
+explicit journal-scoped recovery with ownership checks and an OS lease; background
+reconciliation and log retention quotas are not implemented.
+
+Recovery trusts the user-selected logs directory and local Docker daemon. It refuses
+active leases, unsupported/legacy journals, endpoint/image/label mismatches, links and
+unexpected stage contents. It never deletes paths supplied by a container or arbitrary
+paths stored in a journal; staging paths derive from the validated journal basename.
+Successful recovery permanently removes disposable container/staging contents while
+retaining logs, journals, locks and already-published artifacts. Missing/corrupt journals
+and machine power failure require manual review; fsync/replace is not a universal
+power-loss durability guarantee.
+
+Artifact output is untrusted data. Export framing is not authentication; the executed
+repository can fabricate output and hashes do not establish semantic correctness.
+Host validation enforces exact allowlisted paths and size limits, independently of the
+container collector. Text-like extensions do not make content safe to execute or import.
+No automatic viewer or interpreter is invoked. Limits bound each run, not aggregate
+retained disk usage. Host source/log directories remain trusted and stable assumptions.
 
 Milestone 7 capability discovery does not certify isolation. The optional Docker
 probe executes a trusted PATH-resolved administration CLI and may contact the active

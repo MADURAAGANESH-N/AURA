@@ -6,10 +6,9 @@ Logging configuration is owned by the CLI; inspection can be used as a library.
 The inspector uses iterative traversal, bounded reads and Python AST parsing.
 Results and directory traversal are sorted. Oversized directory listings stop the scan.
 
-Future modules will separate API, core orchestration, agents, LLM adapters,
-engineering tools, database, evaluation and reporting.
-These layers are not implemented yet. LangGraph begins with the agent milestone;
-FastAPI, SQLite and model dependencies will be introduced only when needed.
+The evaluation store uses Python's standard-library SQLite driver to persist runs
+and named baselines. API, agent orchestration and model adapters are planned for
+later milestones.
 
 The current implementation uses argparse to avoid a runtime CLI dependency.
 Repository execution is available only through the explicit Docker backend. No host
@@ -62,3 +61,30 @@ elapsed execution time. Finally removes the owned container and the context remo
 staging; retained logs and JSON ownership records describe results. The CLI exposes
 execute-repository with explicit image/endpoint/file selection. Generic capability
 discovery remains conservative because it lacks those per-run inputs.
+
+Milestone 9 adds lifecycle.RunRecord/RunLease for atomically updated ownership journals
+and OS process locks. Repository stages live beside the journal in a deterministic,
+run-specific directory, created only after the initial journal exists. Recovery is
+explicit and idempotent: acquire the lease, query one named container, verify ownership,
+remove by ID, clean only known staging files, then update the journal. It never resumes
+code and does not sweep other runs or old journals.
+
+artifacts.ArtifactStream separates ordinary logs from a bounded final export envelope.
+When exports are requested, a container supervisor executes the staged entrypoint in
+a child Python process, then collects the requested regular files. Host parsing treats
+the entire envelope as untrusted, validates it before publishing, and writes exclusively
+to a new per-run artifact directory. No Docker cp/tar extraction or host mounts are used.
+ExecutionResult adds artifacts and artifact_error; previous fields remain unchanged.
+
+Milestone 10 adds test_results as a pure bounded JSON parser plus evidence assessment
+layer, independent of Docker. It derives summary counts and compares exact content
+hashes with an explicitly supplied run journal; journal paths are never followed.
+evaluation_fixtures defines versioned synthetic source/expectation specifications.
+evaluation materializes and snapshots them, invokes the existing isolated backend
+sequentially, then ingests the collected results. Stable fixture/configuration hashes
+are separate from variable timing/run identifiers. The fixture suite is tool evaluation,
+not an AI agent or repair orchestrator.
+
+### Evaluation persistence
+
+The evaluation store commits validated reports to local SQLite storage. The canonical report digest identifies each run and is checked when the report is loaded. Baseline names reference stored IDs. Comparisons join records by fixture identity and report added and missing fixtures separately.

@@ -1,4 +1,4 @@
-# Isolated execution backend — Milestones 7–8
+# Isolated execution backend — Milestones 7–9
 
 Implemented: resource-policy validation, execution request/result dataclasses,
 an IsolatedBackend protocol, and passive/read-only environment capability checks.
@@ -67,8 +67,8 @@ wall-clock watchdog. Every owned container receives a unique name; finally attem
 forced removal, stops the attachment process and retains the bounded fixture log.
 Cleanup failure is returned for completed attempts. Administrative exceptions propagate
 after cleanup is attempted. Per-run JSON ownership journals record container name,
-endpoint, image, snapshot ID, status and cleanup outcome. Automated crash recovery is
-absent; journals may remain in the creating state after abrupt termination.
+endpoint, image, snapshot ID, status and cleanup outcome. Milestone 9 adds explicit
+recovery for journals left incomplete after abrupt termination.
 No retries are supported. No host-command fallback exists.
 
 The unavailable engine was traced to Docker Desktop not running. Starting the installed
@@ -84,10 +84,44 @@ tests cover interruption, cleanup failure and refused isolation configurations.
 Tests opt in via AURA_TEST_DOCKER_ENDPOINT and AURA_TEST_DOCKER_IMAGE. The execution
 watchdog begins at attachment and does not include staging/administration; admin calls
 have separate 15-second timeouts. Images must already contain their dependencies.
-Only Python sources are staged; package installers, arbitrary shell commands, non-Python
-data files and artifact export are not supported. No hostile-code escape audit was
+Only Python sources are staged; package installers, arbitrary shell commands and non-Python
+input data files are not supported. No hostile-code escape audit was
 performed. The filesystem/daemon/image are trusted prerequisites, not claims established
 by the content hashes or generic capability report.
 
 Docker controls reference: https://docs.docker.com/reference/cli/docker/container/run/
 and tmpfs semantics: https://docs.docker.com/engine/storage/tmpfs/.
+
+## Milestone 9 lifecycle and collection
+
+Journal schema 1 adds an unpredictable owner token paired with a Docker ownership label.
+The journal is written before staging or container creation, then updated at creating,
+starting, running and terminal phases. An OS-backed lease spans staging, execution,
+publication and cleanup; it is automatically released on process death. Staging now
+uses `<run>.stage/sources.zip` alongside the journal so recovery can derive the exact
+owned location without trusting arbitrary filesystem paths. Ordinary completion removes
+the stage; interrupted runs are handled by `recover-run JOURNAL --endpoint ... --image ...`.
+
+Recovery queries the exact name, validates the full container ID/name/image/owner label,
+then removes by ID. It refuses live leases and ownership mismatches. Repeated recovery
+is harmless. Daemon failure leaves recovery evidence intact. Only known stage files
+are deleted; no recursive sweep is used. Legacy tokenless journals are unsupported.
+Logs are flushed incrementally; journal updates use fsync and atomic replace. Recovery
+does not resurrect missing output, resume execution, or guarantee durability after
+power loss. Temporary journal files from crashes can require manual cleanup.
+
+Artifact requests are an explicit list of up to 16 relative text-like output paths,
+with 64 KiB per file and 256 KiB aggregate decoded bytes. A separate child interpreter
+runs the staged script when collection is enabled. A supervisor then reads selected
+regular files and sends a bounded JSON/base64 envelope over the existing output channel.
+The host splits logs and export data with separate budgets, validates the untrusted
+envelope, and writes to a new owned artifact directory without overwriting anything.
+Collector failures, malformed envelopes and limits produce artifact_error; CLI success
+requires both successful execution/cleanup and no artifact_error. A nonzero script can
+still yield diagnostics, but it is never reported as successful execution.
+
+Timeout/resource termination may prevent artifact collection. Container descendants
+can interfere with output framing; this fails validation rather than granting broader
+host writes. Artifact contents are not authenticated or trusted. No executable outputs,
+directory globs, arbitrary host paths, background recovery daemon or log retention policy
+are implemented in this milestone.
