@@ -21,7 +21,16 @@ jobs:
           python-version: '3.11.9'
       - run: python -m pip install .
       - name: Verify baseline and evaluate fixtures
+        id: compare
         shell: pwsh
         env:
           AURA_BASELINE_RUN: ${{ vars.AURA_BASELINE_RUN }}
-        run: ./ci/verify-baseline.ps1
+        run: ./ci/verify-baseline.ps1 -ReportPath "$env:RUNNER_TEMP/baseline-comparison.json"
+      - name: Retain comparison report
+        if: ${{ !cancelled() && steps.compare.outputs.report_ready == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: baseline-comparison-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/baseline-comparison.json
+          retention-days: 30
+          if-no-files-found: error
