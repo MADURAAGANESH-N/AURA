@@ -345,3 +345,7 @@ Import checks the expected digest and validates the report before writing to the
 ### Hosted portable baseline verification
 
 Dispatch **Portable baseline** on `main` in GitHub Actions. The Ubuntu job imports `ci/baseline.json` into a fresh SQLite database, evaluates all built-in fixtures and emits the comparison JSON in its log. The `aura-baseline` GitHub environment supplies the expected run ID through its `AURA_BASELINE_RUN` variable and admits deployments from the `main` branch. Pin rotation requires an environment update after reviewing the replacement export.
+
+### Merging changes to main
+
+Open a pull request targeting `main`. The required GitHub Actions job `check` in **Tests and static analysis** runs Ruff lint and formatting checks, compiles the Python sources and tests, and runs the full pytest suite with live Docker fixtures. GitHub waits for this job to pass before allowing the merge.
