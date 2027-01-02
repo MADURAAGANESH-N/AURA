@@ -1,7 +1,11 @@
 import copy
 import hashlib
 import json
+import os
+import shutil
 import sqlite3
+import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -14,6 +18,69 @@ from aura.evaluation_records import compare_evaluations, validate_evaluation
 from aura.evaluation_store import EvaluationStore
 from aura.sandbox import ExecutionResult
 from aura.snapshots import canonical_json
+
+
+@pytest.mark.skipif(shutil.which("pwsh") is None, reason="Publisher requires PowerShell")
+@pytest.mark.parametrize(
+    ("verdict", "code", "missing", "outcome"),
+    [("confirmed_regression", 3, [], "failed"), ("incomplete", 4, ["addition-bug"], "passed")],
+)
+def test_publish_comparison(tmp_path, verdict, code, missing, outcome):
+    store = EvaluationStore(tmp_path / "evaluations.db")
+    baseline = store.save(
+        make_report(tmp_path / "before", identities=["addition-correct", *missing])
+    )
+    candidate = store.save(make_report(tmp_path / "after", outcome))
+    report_path = tmp_path / f"{verdict}.json"
+    summary_path = tmp_path / "summary.md"
+    output_path = tmp_path / "outputs"
+    publisher = Path(__file__).resolve().parents[1] / "ci" / "publish-comparison.ps1"
+    completed = subprocess.run(
+        [
+            "pwsh",
+            "-NoProfile",
+            "-File",
+            str(publisher),
+            "-DatabasePath",
+            str(store.path),
+            "-Pin",
+            baseline,
+            "-Candidate",
+            candidate,
+            "-ReportPath",
+            str(report_path),
+            "-Heading",
+            f"Synthetic comparison ({verdict})",
+        ],
+        env={
+            **os.environ,
+            "GITHUB_STEP_SUMMARY": str(summary_path),
+            "GITHUB_OUTPUT": str(output_path),
+            "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"],
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == code, (completed.stdout, completed.stderr)
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report == json.loads(completed.stdout)
+    assert report == {**store.compare(baseline, candidate), "ci_verdict": verdict}
+    assert report["missing"] == missing and report["partial"] == bool(missing)
+    assert report["summary"]["regressed"] == int(code == 3)
+    assert output_path.read_text().strip() == "report_ready=true"
+    summary = summary_path.read_text(encoding="utf-8")
+    coverage = "Partial" if missing else "Complete"
+    assert f"**Verdict:** {verdict} · **Coverage:** {coverage} · **Exit code:** {code}" in summary
+    for key, value in {**report["summary"], "added": 0, "missing": len(missing)}.items():
+        assert f"| {key} | {value} |" in summary
+    assert baseline in summary and candidate in summary
+    if directory := os.getenv("AURA_CI_COMPARISON_REPORTS"):
+        destination = Path(directory)
+        destination.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(report_path, destination / report_path.name)
+        with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as page:
+            page.write(summary + "\n")
 
 
 def make_report(root: Path, outcome: str = "passed", identities: list[str] | None = None) -> dict:

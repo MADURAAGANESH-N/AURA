@@ -32,7 +32,16 @@ jobs:
       - name: Provision live Docker fixtures
         run: docker --host "$AURA_TEST_DOCKER_ENDPOINT" pull "$AURA_TEST_DOCKER_IMAGE"
       - name: Run full test suite
+        env:
+          AURA_CI_COMPARISON_REPORTS: ${{ runner.temp }}/comparison-cases
         run: python -m pytest -q -ra
+      - name: Retain verified synthetic comparison reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: synthetic-comparisons-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/comparison-cases/*.json
+          retention-days: 30
+          if-no-files-found: error
 
   baseline:
     needs: check
