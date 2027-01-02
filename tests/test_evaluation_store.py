@@ -22,16 +22,20 @@ from aura.snapshots import canonical_json
 
 @pytest.mark.skipif(shutil.which("pwsh") is None, reason="Publisher requires PowerShell")
 @pytest.mark.parametrize(
-    ("verdict", "code", "missing", "outcome"),
-    [("confirmed_regression", 3, [], "failed"), ("incomplete", 4, ["addition-bug"], "passed")],
+    ("case", "verdict", "code", "missing", "outcome"),
+    [
+        ("confirmed_regression", "confirmed_regression", 3, [], "failed"),
+        ("incomplete", "incomplete", 4, ["addition-bug"], "passed"),
+        ("partial_regression", "confirmed_regression", 3, ["addition-bug"], "failed"),
+    ],
 )
-def test_publish_comparison(tmp_path, verdict, code, missing, outcome):
+def test_publish_comparison(tmp_path, case, verdict, code, missing, outcome):
     store = EvaluationStore(tmp_path / "evaluations.db")
     baseline = store.save(
         make_report(tmp_path / "before", identities=["addition-correct", *missing])
     )
     candidate = store.save(make_report(tmp_path / "after", outcome))
-    report_path = tmp_path / f"{verdict}.json"
+    report_path = tmp_path / f"{case}.json"
     summary_path = tmp_path / "summary.md"
     output_path = tmp_path / "outputs"
     publisher = Path(__file__).resolve().parents[1] / "ci" / "publish-comparison.ps1"
@@ -50,7 +54,7 @@ def test_publish_comparison(tmp_path, verdict, code, missing, outcome):
             "-ReportPath",
             str(report_path),
             "-Heading",
-            f"Synthetic comparison ({verdict})",
+            f"Synthetic comparison ({case})",
         ],
         env={
             **os.environ,
