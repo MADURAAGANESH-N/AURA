@@ -344,7 +344,7 @@ Import checks the expected digest and validates the report before writing to the
 
 ### Hosted portable baseline verification
 
-Dispatch **Portable baseline** on `main` in GitHub Actions. The Ubuntu job imports `ci/baseline.json` into a fresh SQLite database, evaluates all built-in fixtures and emits the comparison JSON in its log. The `aura-baseline` GitHub environment supplies the expected run ID through its `AURA_BASELINE_RUN` variable and admits deployments from the `main` branch. Pin rotation requires an environment update after reviewing the replacement export.
+After **Tests and static analysis** passes on `main`, the same run calls **Portable baseline** on the tested commit. You can also dispatch **Portable baseline** manually on `main`. The Ubuntu job imports `ci/baseline.json` into a fresh SQLite database, evaluates all built-in fixtures and emits the comparison JSON in its log. The `aura-baseline` GitHub environment supplies the expected run ID through its `AURA_BASELINE_RUN` variable and admits deployments from the `main` branch. Pin rotation requires an environment update after reviewing the replacement export.
 
 ### Merging changes to main
 
