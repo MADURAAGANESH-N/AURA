@@ -346,6 +346,8 @@ Import checks the expected digest and validates the report before writing to the
 
 After **Tests and static analysis** passes on `main`, the same run calls **Portable baseline** on the tested commit. You can also dispatch **Portable baseline** manually on `main`. The Ubuntu job imports `ci/baseline.json` into a fresh SQLite database, evaluates all built-in fixtures and emits the comparison JSON in its log. The `aura-baseline` GitHub environment supplies the expected run ID through its `AURA_BASELINE_RUN` variable and admits deployments from the `main` branch. Pin rotation requires an environment update after reviewing the replacement export.
 
+The job summary shows the verdict, coverage, outcome counts and both run IDs. Each run retains the full JSON in its `baseline-comparison-<attempt>` artifact for 30 days, including comparisons that report a regression or incomplete coverage.
+
 ### Merging changes to main
 
 Open a pull request targeting `main`. The required GitHub Actions job `check` in **Tests and static analysis** runs Ruff lint and formatting checks, compiles the Python sources and tests, and runs the full pytest suite with live Docker fixtures. GitHub waits for this job to pass before allowing the merge.
