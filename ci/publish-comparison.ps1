@@ -32,6 +32,19 @@ if ($env:GITHUB_STEP_SUMMARY) {
         "| added | $($result.added.Count) |"
         "| missing | $($result.missing.Count) |"
         ''
+        $regressed = @($result.fixtures | Where-Object status -eq 'regressed')
+        if ($regressed.Count) {
+            '### Regressed fixtures'
+            ''
+            foreach ($fixture in $regressed) { '- `{0}`' -f $fixture.fixture_id }
+            ''
+        }
+        if ($result.missing.Count) {
+            '### Missing fixtures'
+            ''
+            foreach ($name in $result.missing) { '- `{0}`' -f $name }
+            ''
+        }
         ('Baseline run: `{0}`' -f $result.baseline_run_id)
         ''
         ('Candidate run: `{0}`' -f $result.candidate_run_id)

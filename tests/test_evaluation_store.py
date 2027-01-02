@@ -78,6 +78,13 @@ def test_publish_comparison(tmp_path, case, verdict, code, missing, outcome):
     assert f"**Verdict:** {verdict} · **Coverage:** {coverage} · **Exit code:** {code}" in summary
     for key, value in {**report["summary"], "added": 0, "missing": len(missing)}.items():
         assert f"| {key} | {value} |" in summary
+    regressed = [row["fixture_id"] for row in report["fixtures"] if row["status"] == "regressed"]
+    for heading, names in [("Regressed fixtures", regressed), ("Missing fixtures", missing)]:
+        section = f"### {heading}\n\n"
+        if names:
+            assert section + "".join(f"- `{name}`\n" for name in names) + "\n" in summary
+        else:
+            assert section not in summary
     assert baseline in summary and candidate in summary
     if directory := os.getenv("AURA_CI_COMPARISON_REPORTS"):
         destination = Path(directory)
